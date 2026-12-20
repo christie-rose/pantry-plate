@@ -149,26 +149,52 @@ export function buildImagePrompt(recipe: RecipeForPrompt): string {
 
 export class ImageGenerationError extends Error {}
 
-async function requestOpenAiImage(prompt: string): Promise<Buffer> {
+/** Models to try, in order: OPENAI_IMAGE_MODEL (or gpt-image-1.5), then gpt-image-1 for keys that lack the newer model. */
+export function imageModels(): string[] {
+  const preferred = process.env.OPENAI_IMAGE_MODEL || "gpt-image-1.5";
+  return [...new Set([preferred, "gpt-image-1"])];
+}
+
+/** True when OpenAI refused the request because this key cannot use the model (unknown model, or organization not verified). */
+export function isModelAccessError(status: number, detail: string): boolean {
+  if (status !== 400 && status !== 403 && status !== 404) return false;
+  try {
+    const error = (JSON.parse(detail) as { error?: { param?: string; code?: string; message?: string } }).error;
+    if (!error) return false;
+    if (error.param === "model" || error.code === "model_not_found") return true;
+    return status === 403 && /model|verif/i.test(error.message ?? "");
+  } catch {
+    return false;
+  }
+}
+
+export async function requestOpenAiImage(prompt: string): Promise<Buffer> {
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey) {
     throw new ImageGenerationError("AI photos are not set up yet. The server needs an OPENAI_API_KEY.");
   }
   const baseUrl = (process.env.OPENAI_BASE_URL || "https://api.openai.com").replace(/\/$/, "");
-  const response = await fetch(`${baseUrl}/v1/images/generations`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
-    body: JSON.stringify({
-      model: process.env.OPENAI_IMAGE_MODEL || "gpt-image-1.5",
-      prompt,
-      size: "1024x1024",
-      quality: "medium",
-      n: 1,
-    }),
-  });
-  if (!response.ok) {
+  const models = imageModels();
+  for (const [index, model] of models.entries()) {
+    const response = await fetch(`${baseUrl}/v1/images/generations`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+      body: JSON.stringify({ model, prompt, size: "1024x1024", quality: "medium", n: 1 }),
+    });
+    if (response.ok) {
+      const json = (await response.json()) as { data?: { b64_json?: string }[] };
+      const b64 = json.data?.[0]?.b64_json;
+      if (!b64) throw new ImageGenerationError("The image service did not return a picture.");
+      return Buffer.from(b64, "base64");
+    }
     const detail = await response.text().catch(() => "");
-    console.error("OpenAI image request failed", response.status, detail.slice(0, 300));
+    console.error("OpenAI image request failed", model, response.status, detail.slice(0, 300));
+    if (isModelAccessError(response.status, detail)) {
+      if (index < models.length - 1) continue;
+      throw new ImageGenerationError(
+        `The OpenAI key on the server cannot use the image models (${models.join(", ")}). Check OPENAI_API_KEY, or verify the OpenAI organization.`,
+      );
+    }
     if (response.status === 401) {
       throw new ImageGenerationError("The OpenAI key was not accepted. Check OPENAI_API_KEY on the server.");
     }
@@ -177,10 +203,7 @@ async function requestOpenAiImage(prompt: string): Promise<Buffer> {
     }
     throw new ImageGenerationError("The image service could not make a picture just now. Try again in a moment.");
   }
-  const json = (await response.json()) as { data?: { b64_json?: string }[] };
-  const b64 = json.data?.[0]?.b64_json;
-  if (!b64) throw new ImageGenerationError("The image service did not return a picture.");
-  return Buffer.from(b64, "base64");
+  throw new ImageGenerationError("The image service could not make a picture just now. Try again in a moment.");
 }
 
 /** Generates a photo from the recipe's content and saves it, replacing any existing image. */
