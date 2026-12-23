@@ -149,10 +149,29 @@ export function buildImagePrompt(recipe: RecipeForPrompt): string {
 
 export class ImageGenerationError extends Error {}
 
-/** Models to try, in order: OPENAI_IMAGE_MODEL (or gpt-image-1.5), then gpt-image-1 for keys that lack the newer model. */
+/** Models to try first, in order: OPENAI_IMAGE_MODEL (if set), then gpt-image-2. */
 export function imageModels(): string[] {
-  const preferred = process.env.OPENAI_IMAGE_MODEL || "gpt-image-1.5";
-  return [...new Set([preferred, "gpt-image-1"])];
+  return [...new Set([process.env.OPENAI_IMAGE_MODEL, "gpt-image-2"].filter((m): m is string => Boolean(m)))];
+}
+
+/** Picks the newest plain gpt-image model (like gpt-image-2 or gpt-image-3, not dated or named variants) from a model list. */
+export function newestImageModel(ids: string[], exclude: string[]): string | null {
+  const version = (id: string) => Number(id.slice("gpt-image-".length));
+  const candidates = ids.filter((id) => /^gpt-image-\d+(\.\d+)?$/.test(id) && !exclude.includes(id));
+  candidates.sort((a, b) => version(b) - version(a));
+  return candidates[0] ?? null;
+}
+
+/** Asks OpenAI which image models this key can use, for when the ones we know about have been retired. */
+async function discoverImageModel(baseUrl: string, apiKey: string, tried: string[]): Promise<string | null> {
+  try {
+    const response = await fetch(`${baseUrl}/v1/models`, { headers: { Authorization: `Bearer ${apiKey}` } });
+    if (!response.ok) return null;
+    const json = (await response.json()) as { data?: { id: string }[] };
+    return newestImageModel((json.data ?? []).map((m) => m.id), tried);
+  } catch {
+    return null;
+  }
 }
 
 /** True when OpenAI refused the request because this key cannot use the model (unknown model, or organization not verified). */
@@ -175,7 +194,9 @@ export async function requestOpenAiImage(prompt: string): Promise<Buffer> {
   }
   const baseUrl = (process.env.OPENAI_BASE_URL || "https://api.openai.com").replace(/\/$/, "");
   const models = imageModels();
-  for (const [index, model] of models.entries()) {
+  let discovered = false;
+  for (let index = 0; index < models.length; index++) {
+    const model = models[index];
     const response = await fetch(`${baseUrl}/v1/images/generations`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
@@ -191,6 +212,15 @@ export async function requestOpenAiImage(prompt: string): Promise<Buffer> {
     console.error("OpenAI image request failed", model, response.status, detail.slice(0, 300));
     if (isModelAccessError(response.status, detail)) {
       if (index < models.length - 1) continue;
+      if (!discovered) {
+        discovered = true;
+        const next = await discoverImageModel(baseUrl, apiKey, models);
+        if (next) {
+          console.warn("Falling back to image model", next);
+          models.push(next);
+          continue;
+        }
+      }
       throw new ImageGenerationError(
         `The OpenAI key on the server cannot use the image models (${models.join(", ")}). Check OPENAI_API_KEY, or verify the OpenAI organization.`,
       );
