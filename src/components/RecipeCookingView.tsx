@@ -8,14 +8,9 @@ import { ActionsMenu, CheckMark, DividedList, MenuItem, RecipeTitle, SectionHead
 import { CookingAssistant } from "@/components/CookingAssistant";
 import { AddToMenuMenu } from "@/components/AddToMenuMenu";
 import { RecipeImageManager } from "@/components/RecipeImageManager";
-import { formatAmountAsFraction } from "@/lib/recipes";
-
-type Ingredient = {
-  id: string;
-  name: string;
-  amount: number | null;
-  unit: string | null;
-};
+import { AddToGroceryMenuItem } from "@/components/AddToGroceryMenuItem";
+import { RecipeIngredients, type Ingredient } from "@/components/RecipeIngredients";
+import { addToGroceryList } from "@/lib/grocery-client";
 
 type Recipe = {
   id: string;
@@ -33,14 +28,6 @@ type Recipe = {
   image: { updatedAt: Date } | null;
 };
 
-function formatAmount(ingredient: Ingredient): string {
-  const parts = [
-    ingredient.amount != null ? formatAmountAsFraction(ingredient.amount) : null,
-    ingredient.unit,
-  ].filter(Boolean);
-  return parts.join(" ");
-}
-
 export function RecipeCookingView({ recipe, originalServings }: { recipe: Recipe; originalServings?: number }) {
   const [checkedIngredients, setCheckedIngredients] = useState<Set<string>>(new Set());
   const [checkedSteps, setCheckedSteps] = useState<Set<number>>(new Set());
@@ -50,6 +37,11 @@ export function RecipeCookingView({ recipe, originalServings }: { recipe: Recipe
   const [deleting, setDeleting] = useState(false);
   const [pickingDay, setPickingDay] = useState(false);
   const router = useRouter();
+
+  // Uses the servings shown on the page, so a recipe scaled from a menu adds the scaled amounts.
+  function addToGrocery(ingredientIds?: string[]) {
+    return addToGroceryList({ recipeId: recipe.id, servings: recipe.servings, ingredientIds });
+  }
 
   async function handleDuplicate() {
     setDuplicating(true);
@@ -142,6 +134,7 @@ export function RecipeCookingView({ recipe, originalServings }: { recipe: Recipe
                   <MenuItem tone="ink" icon={<RiCalendarLine size={16} aria-hidden />} onClick={() => setPickingDay(true)}>
                     Add to a menu
                   </MenuItem>
+                  <AddToGroceryMenuItem onAdd={() => addToGrocery()} />
                   <MenuItem
                     tone="ink"
                     icon={<RiEdit2Line size={16} aria-hidden />}
@@ -189,31 +182,12 @@ export function RecipeCookingView({ recipe, originalServings }: { recipe: Recipe
         expectAiImage={recipe.source === "ai"}
       />
 
-      <div className="card flex flex-col gap-2 p-4">
-        <SectionHeading>Ingredients</SectionHeading>
-        <DividedList>
-          {recipe.ingredients.map((ingredient) => {
-            const checked = checkedIngredients.has(ingredient.id);
-            return (
-              <li key={ingredient.id}>
-                <button
-                  type="button"
-                  onClick={() => toggleIngredient(ingredient.id)}
-                  className="flex min-h-[44px] w-full items-center gap-3 py-2 text-left"
-                >
-                  <CheckMark checked={checked} />
-                  <span className={`text-base ${checked ? "text-cocoa line-through" : "text-ink"}`}>
-                    {formatAmount(ingredient) && (
-                      <span className="font-medium">{formatAmount(ingredient)} </span>
-                    )}
-                    {ingredient.name}
-                  </span>
-                </button>
-              </li>
-            );
-          })}
-        </DividedList>
-      </div>
+      <RecipeIngredients
+        ingredients={recipe.ingredients}
+        checked={checkedIngredients}
+        onToggle={toggleIngredient}
+        onAdd={addToGrocery}
+      />
 
       {recipe.prepAhead.length > 0 && (
         <div className="card flex flex-col gap-2 p-4">

@@ -5,9 +5,11 @@ import { useRouter } from "next/navigation";
 import { RiDeleteBinLine, RiEdit2Line, RiFileCopyLine } from "@remixicon/react";
 import { RiCalendarLine } from "@remixicon/react";
 import { ActionsMenu, MenuItem } from "@/ui";
+import { AddToGroceryMenuItem } from "@/components/AddToGroceryMenuItem";
 import { AddToMenuMenu } from "@/components/AddToMenuMenu";
+import { addToGroceryList } from "@/lib/grocery-client";
 
-/** The Edit / Duplicate / Delete menu on a recipe card in the list. */
+/** The actions menu (add to a menu or the grocery list, edit, duplicate, delete) on a recipe card in the list. */
 export function RecipeCardMenu({
   id,
   title,
@@ -84,6 +86,7 @@ export function RecipeCardMenu({
             <MenuItem tone="ink" icon={<RiCalendarLine size={16} aria-hidden />} onClick={() => setPickingDay(true)}>
               Add to a menu
             </MenuItem>
+            <AddToGroceryMenuItem onAdd={() => addToGroceryList({ recipeId: id })} />
             <MenuItem tone="ink" icon={<RiEdit2Line size={16} aria-hidden />} onClick={() => router.push(`/recipes/${id}/edit`)}>
               Edit recipe
             </MenuItem>
